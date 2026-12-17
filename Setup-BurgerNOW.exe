@@ -1,0 +1,162 @@
+# Setup-BurgerNOW.ps1
+# Place this file (or the exe made from it) in the BurgerNOW 2 folder.
+#
+# 1. Copies the BurgerNOW 2 bundle to C:\Apps\SalsaNOW
+# 2. Downloads and installs the apps from apps.json and update.json
+#    (skips any app already found in the install folder)
+# 3. Launches: SalsaNOWUpdater, ctrl_tab, Brave, Explorer++, and every exe/bat in WinXShell_x64
+#
+# Run with:
+#   powershell -ExecutionPolicy Bypass -File .\Setup-BurgerNOW.ps1
+
+param(
+    [string]$InstallDir = "C:\Apps\SalsaNOW"
+)
+
+$ErrorActionPreference = "Continue"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+# Folder the script (or an .exe built from it) lives in
+$source = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent ([Environment]::GetCommandLineArgs()[0]) }
+
+# ---------------------------------------------------------------
+# Apps to download and install (from apps.json and update.json)
+#   Type "zip": extracted into its own folder
+#   Type "exe": saved into its own folder (no installer is run)
+# ---------------------------------------------------------------
+$apps = @(
+    @{ Name = "UwUTools";          Type = "exe"; Exe = "UwUTools.exe";             Url = "https://github.com/dpadGuy/UwUTools_Binaries/releases/download/UwUToolsBinaries/UwUTools.exe" },
+    @{ Name = "Brave";             Type = "zip"; Exe = "brave.exe";                Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/Brave.zip" },
+    @{ Name = "System Informer";   Type = "zip"; Exe = "systeminformer.exe";       Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/System.Informer.zip" },
+    @{ Name = "Explorer++";        Type = "exe"; Exe = "Explorer++.exe";           Url = "https://picteon.dev/files/Explorer%2B%2B.exe" },
+    @{ Name = "7-Zip";             Type = "zip"; Exe = "7zFM.exe";                 Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/7-Zip.zip" },
+    @{ Name = "Notepad++";         Type = "zip"; Exe = "notepad++.exe";            Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/Notepad++.zip" },
+    @{ Name = "FDM";               Type = "zip"; Exe = "fdm.exe";                  Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/FDM.zip" },
+    @{ Name = "qBittorrent";       Type = "zip"; Exe = "qbittorrent.exe";          Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/qBittorrent.zip" },
+    @{ Name = "SWA";               Type = "zip"; Exe = "SWA.exe";                  Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/SWA.zip" },
+    @{ Name = "Roblox Cursor Fix"; Type = "exe"; Exe = "Roblox.Cursor.Fix.exe";     Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/Roblox.Cursor.Fix.exe" },
+    @{ Name = "SalsaNOW Games";    Type = "exe"; Exe = "SalsaNOWGames.exe";        Url = "https://github.com/dpadGuy/SalsaNOWGames/releases/download/Release_V1.2/SalsaNOWGames.exe" },
+    @{ Name = "Epic Games";        Type = "exe"; Exe = "EpicGamesInstallerGFN.exe"; Url = "https://github.com/dpadGuy/EpicGamesInstallerGFN/releases/download/EpicGamesInstallerGFNV1.0/EpicGamesInstallerGFN.exe" },
+    @{ Name = "GameManager";       Type = "zip"; Exe = "GameManager.exe";          Url = "https://github.com/dpadGuy/SalsaNOWThings/releases/download/Things/GameManager.zip" },
+    @{ Name = "SalsaNOW";          Type = "exe"; Exe = "SalsaNOW.exe";             Url = "https://github.com/dpadGuy/SalsaNOW/releases/download/SalsaNOWV1.6/SalsaNOW.exe" }
+)
+
+# Find an exe anywhere under the install folder
+function Find-Exe {
+    param([string]$FileName)
+    Get-ChildItem -Path $InstallDir -Recurse -Filter $FileName -File -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+}
+
+# 1. Copy the local bundle
+Write-Host "Copying bundle to $InstallDir ..." -ForegroundColor Cyan
+try {
+    if (-not (Test-Path $InstallDir)) {
+        New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+    }
+    if ((Resolve-Path $source).Path -ne (Resolve-Path $InstallDir).Path) {
+        # robocopy copies every file and subfolder, including hidden ones.
+        # Exit codes 0-7 mean success; 8 or higher means a real failure.
+        & robocopy $source $InstallDir /E /R:1 /W:1 /XD "__MACOSX" /NP /NFL /NDL | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
+    }
+    Write-Host "Bundle copied." -ForegroundColor Green
+}
+catch {
+    Write-Error "Copy failed: $($_.Exception.Message)"
+    exit 1
+}
+
+# 2. Download and install each app that isn't already present
+$failed = @()
+foreach ($app in $apps) {
+    if (Find-Exe $app.Exe) {
+        Write-Host "[skip] $($app.Name) already installed" -ForegroundColor DarkGray
+        continue
+    }
+
+    Write-Host "[get ] $($app.Name) ..." -ForegroundColor Cyan
+    $folder = Join-Path $InstallDir ($app.Name -replace '[^A-Za-z0-9]', '')
+    $tmp = Join-Path $env:TEMP ("burger_" + [IO.Path]::GetFileName($app.Url))
+
+    try {
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        Invoke-WebRequest -Uri $app.Url -OutFile $tmp -UseBasicParsing
+        if ($app.Type -eq "zip") {
+            Expand-Archive -Path $tmp -DestinationPath $folder -Force
+        }
+        else {
+            Copy-Item -Path $tmp -Destination (Join-Path $folder $app.Exe) -Force
+        }
+        Write-Host "[ok  ] $($app.Name)" -ForegroundColor Green
+    }
+    catch {
+        Write-Warning "$($app.Name) failed: $($_.Exception.Message)"
+        $failed += $app.Name
+    }
+    finally {
+        Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# 3. Launch helpers
+function Start-BurgerFile {
+    param([string]$Name, [string]$Path)
+
+    if (-not (Test-Path $Path)) {
+        Write-Warning "$Name not found: $Path. Skipping."
+        return
+    }
+
+    Write-Host "Starting $Name ..." -ForegroundColor Cyan
+    $dir = Split-Path $Path
+    if ([IO.Path]::GetExtension($Path) -eq ".bat") {
+        Start-Process -FilePath "cmd.exe" -ArgumentList "/c", "`"$Path`"" -WorkingDirectory $dir
+    }
+    else {
+        Start-Process -FilePath $Path -WorkingDirectory $dir
+    }
+}
+
+function Start-AppByExe {
+    param([string]$Name, [string]$FileName)
+    $found = Find-Exe $FileName
+    if ($found) { Start-BurgerFile -Name $Name -Path $found.FullName }
+    else { Write-Warning "$Name ($FileName) not found under $InstallDir. Skipping." }
+}
+
+Start-AppByExe -Name "SalsaNOW Updater" -FileName "SalsaNOWUpdater.exe"
+Start-AppByExe -Name "Ctrl Tab"         -FileName "ctrl_tab.exe"
+Start-AppByExe -Name "Brave"            -FileName "brave.exe"
+Start-AppByExe -Name "Explorer++"       -FileName "Explorer++.exe"
+Start-AppByExe -Name "SalsaNOW"          -FileName "SalsaNOW.exe"
+
+# Every .exe and .bat directly inside WinXShell_x64
+$wxsDir = Join-Path $InstallDir "WinXShell_x64"
+if (Test-Path $wxsDir) {
+    Get-ChildItem -Path $wxsDir -File |
+        Where-Object { $_.Extension -in ".exe", ".bat" } |
+        Sort-Object Name |
+        ForEach-Object { Start-BurgerFile -Name $_.Name -Path $_.FullName }
+}
+else {
+    Write-Warning "WinXShell_x64 folder not found: $wxsDir"
+}
+
+# WinXShell helper exes in lua_helper
+$luaDir = Join-Path $wxsDir "lua_helper"
+if (Test-Path $luaDir) {
+    Get-ChildItem -Path $luaDir -File -Filter "*.exe" |
+        Sort-Object Name |
+        ForEach-Object { Start-BurgerFile -Name "lua_helper\$($_.Name)" -Path $_.FullName }
+}
+
+# Summary
+Write-Host ""
+if ($failed.Count -gt 0) {
+    Write-Host "Could not download: $($failed -join ', ')" -ForegroundColor Yellow
+}
+else {
+    Write-Host "All apps installed." -ForegroundColor Green
+}
+Write-Host "Done." -ForegroundColor Green
